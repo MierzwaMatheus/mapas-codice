@@ -8,6 +8,15 @@ import type { Plugin, ViteDevServer } from "vite";
  * Google Analytics (a program that phones home on launch is a different bargain than a web page),
  * and the PWA plumbing, which `services/platform.ts` already skips under Electron
  */
+/** Fork do Códice: sem Google Analytics (as visitas dos jogadores não vão para terceiros) */
+const stripAnalytics = {
+  name: "strip-analytics",
+  transformIndexHtml: (html: string) =>
+    html
+      .replace(/<script async src="https:\/\/www\.googletagmanager\.com[^>]*><\/script>\s*/, "")
+      .replace(/<script>\s*window\.dataLayer[\s\S]*?<\/script>\s*/, "")
+};
+
 const stripWebOnlyTags = {
   name: "strip-web-only-tags",
   transformIndexHtml: (html: string) =>
@@ -97,7 +106,7 @@ const preloadApp = (): Plugin => {
 export default ({ mode }: { mode: string }) => ({
   root: "./src",
   base: mode === "electron" ? "./" : process.env.NETLIFY || process.env.CODICE ? "/" : "/Fantasy-Map-Generator/",
-  plugins: [slimEnglish, preloadApp(), latestUpdate, ...(mode === "electron" ? [stripWebOnlyTags] : [])],
+  plugins: [slimEnglish, preloadApp(), latestUpdate, ...(mode === "electron" ? [stripWebOnlyTags] : process.env.CODICE ? [stripAnalytics] : [])],
   build: {
     outDir: mode === "electron" ? "../dist-electron/renderer" : "../dist",
     assetsDir: "./",

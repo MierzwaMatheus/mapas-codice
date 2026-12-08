@@ -46,6 +46,8 @@ let reminderActive = false;
 
 function startSaveReminder(): void {
   if (!options.app.autosave.remind) return;
+  // Fork do Códice: dentro do iframe quem guarda o mapa é o Códice
+  if (window.parent !== window) return;
   const message = [
     t("Please don't forget to save the project to desktop from time to time"),
     t("Please remember to save the map to your desktop"),
