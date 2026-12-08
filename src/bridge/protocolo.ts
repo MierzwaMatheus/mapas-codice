@@ -1,7 +1,7 @@
 // Ponte com o Códice (docs/PONTE-AZGAAR.md no repo do Códice): só lógica pura, sem tocar no app
 
 export const PROTOCOLO = "codice-mapas/1";
-export const PONTE_VERSAO = "1.2.0";
+export const PONTE_VERSAO = "1.3.0";
 export const ORIGENS_PADRAO = "https://codice.mmlo.app,http://localhost:3000,http://127.0.0.1:3000";
 
 /** Cópia de convex/domain/azgaarViews.ts do Códice. Coordenadas 0..1, y de cima para baixo */
@@ -21,6 +21,135 @@ export interface AzgaarImport {
     porto: boolean;
     populacao: number | null;
   }[];
+  /** terreno e território de cada reino, para quem não vê a imagem */
+  geografia?: Geografia;
+}
+
+/** Esboço do mapa em texto: cada caractere é um pedaço de largura/colunas por (largura/colunas)*2 de altura */
+export interface Geografia {
+  colunas: number;
+  linhas: number;
+  /** ~ mar, o lago, . planície, n colinas, ^ montanha, = rio */
+  relevo: string[];
+  /** letra do reino (ver reinos[].letra), . terra sem reino, ~ água */
+  politico: string[];
+  /** parte do mapa que é terra (0..1) */
+  terra: number;
+  /** coordenadas 0..1; area = parte da terra do mapa que é do reino (0..1) */
+  reinos: {
+    idx: number;
+    letra: string;
+    centro: { x: number; y: number };
+    extensao: { x1: number; y1: number; x2: number; y2: number };
+    area: number;
+    costeiro: boolean;
+  }[];
+}
+
+/** O que a geografia lê do pack (pack.cells), sem tocar no app */
+export interface Celulas {
+  /** [x, y] em px */
+  p: ArrayLike<readonly [number, number] | number[]>;
+  h: ArrayLike<number>;
+  state: ArrayLike<number>;
+  /** 1 = terra na costa */
+  t: ArrayLike<number>;
+  area: ArrayLike<number>;
+  /** rio que passa pela célula (0 = nenhum) */
+  r?: ArrayLike<number>;
+  /** true se a célula de água é lago */
+  lago: (i: number) => boolean;
+  /** célula mais próxima do ponto em px */
+  achar: (x: number, y: number) => number | undefined;
+}
+
+export const COLUNAS_ESBOCO = 60;
+const LETRAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const TERRA = 20;
+
+const arred = (v: number) => Math.round(v * 1000) / 1000;
+
+export function geografia(
+  celulas: Celulas,
+  largura: number,
+  altura: number,
+  reinos: number[],
+  colunas = COLUNAS_ESBOCO
+): Geografia {
+  const letraDe = new Map(reinos.map((idx, n) => [idx, LETRAS[n] ?? "?"]));
+  const passo = largura / colunas;
+  const linhas = Math.max(1, Math.round(altura / (passo * 2)));
+  const relevo: string[] = [];
+  const politico: string[] = [];
+  for (let l = 0; l < linhas; l++) {
+    let rel = "";
+    let pol = "";
+    for (let c = 0; c < colunas; c++) {
+      const i = celulas.achar((c + 0.5) * passo, ((l + 0.5) * altura) / linhas);
+      if (i === undefined || celulas.h[i] < TERRA) {
+        const lago = i !== undefined && celulas.lago(i);
+        rel += lago ? "o" : "~";
+        pol += "~";
+        continue;
+      }
+      const h = celulas.h[i];
+      rel += celulas.r?.[i] ? "=" : h >= 70 ? "^" : h >= 50 ? "n" : ".";
+      pol += letraDe.get(celulas.state[i]) ?? ".";
+    }
+    relevo.push(rel);
+    politico.push(pol);
+  }
+
+  const soma = new Map<number, { x: number; y: number; n: number; area: number; costeiro: boolean; x1: number; y1: number; x2: number; y2: number }>();
+  let areaTerra = 0;
+  let areaTotal = 0;
+  for (let i = 0; i < celulas.h.length; i++) {
+    const a = celulas.area[i] ?? 0;
+    areaTotal += a;
+    if (celulas.h[i] < TERRA) continue;
+    areaTerra += a;
+    const dono = celulas.state[i];
+    if (!letraDe.has(dono)) continue;
+    const [x, y] = celulas.p[i];
+    const s = soma.get(dono) ?? { x: 0, y: 0, n: 0, area: 0, costeiro: false, x1: x, y1: y, x2: x, y2: y };
+    s.x += x;
+    s.y += y;
+    s.n++;
+    s.area += a;
+    if (celulas.t[i] === 1) s.costeiro = true;
+    s.x1 = Math.min(s.x1, x);
+    s.y1 = Math.min(s.y1, y);
+    s.x2 = Math.max(s.x2, x);
+    s.y2 = Math.max(s.y2, y);
+    soma.set(dono, s);
+  }
+
+  return {
+    colunas,
+    linhas,
+    relevo,
+    politico,
+    terra: areaTotal ? arred(areaTerra / areaTotal) : 0,
+    reinos: reinos.flatMap(idx => {
+      const s = soma.get(idx);
+      if (!s) return [];
+      return [
+        {
+          idx,
+          letra: letraDe.get(idx)!,
+          centro: { x: arred(s.x / s.n / largura), y: arred(s.y / s.n / altura) },
+          extensao: {
+            x1: arred(s.x1 / largura),
+            y1: arred(s.y1 / altura),
+            x2: arred(s.x2 / largura),
+            y2: arred(s.y2 / altura)
+          },
+          area: areaTerra ? arred(s.area / areaTerra) : 0,
+          costeiro: s.costeiro
+        }
+      ];
+    })
+  };
 }
 
 export interface ParamsGerar {
@@ -243,6 +372,8 @@ export interface Mapa {
   escala?: { porPx: number; unidade: string };
   /** pontos de população da burg → pessoas (getPeople do app) */
   pessoas?: (pontos: number) => number;
+  /** células do pack, para a geografia */
+  celulas?: Celulas;
 }
 
 /** pack → AzgaarImport. O índice 0 de burgs e de states é o vazio/neutro; removidos ficam de fora */
@@ -253,7 +384,7 @@ export function kmDaLargura(largura: number, escala?: { porPx: number; unidade: 
   return fator ? Math.round(escala.porPx * largura * fator) : null;
 }
 
-export function paraAzgaarImport({ semente, largura, altura, burgs, states, escala, pessoas }: Mapa): AzgaarImport {
+export function paraAzgaarImport({ semente, largura, altura, burgs, states, escala, pessoas, celulas }: Mapa): AzgaarImport {
   const vivosLidos = states.filter((s): s is StateLido => !!s && s.i > 0 && !s.removed);
   const vivos = new Set(vivosLidos.map(s => s.i));
   const reinos = vivosLidos.map(s => ({
@@ -281,7 +412,9 @@ export function paraAzgaarImport({ semente, largura, altura, burgs, states, esca
           : null
     }));
 
-  return { semente, kmLargura: kmDaLargura(largura, escala), reinos, cidades };
+  const dados: AzgaarImport = { semente, kmLargura: kmDaLargura(largura, escala), reinos, cidades };
+  if (celulas) dados.geografia = geografia(celulas, largura, altura, reinos.map(r => r.idx));
+  return dados;
 }
 
 /** Ordem das cidades no renomear por ordem: as capitais na ordem dos reinos delas, depois as demais por população decrescente (empate: idx) */

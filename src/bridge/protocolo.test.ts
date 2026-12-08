@@ -3,6 +3,7 @@ import {
   type Acoes,
   type BurgLida,
   criarManipulador,
+  geografia,
   kmDaLargura,
   lerOrigens,
   normalizar,
@@ -415,5 +416,58 @@ describe("fronteiras e escala (1.2.0)", () => {
     expect(kmDaLargura(100, { porPx: 1, unidade: "mi" })).toBe(161);
     expect(kmDaLargura(100, { porPx: 1, unidade: "league" })).toBeNull();
     expect(kmDaLargura(100)).toBeNull();
+  });
+});
+
+describe("geografia (1.3.0)", () => {
+  // mapa 400x100 em 4 colunas de células: mar | reino 1 (costa) | reino 2 (montanha, rio) | lago
+  const largura = 400;
+  const altura = 100;
+  const celulas = {
+    p: [
+      [50, 50],
+      [150, 50],
+      [250, 50],
+      [350, 50]
+    ] as [number, number][],
+    h: [10, 30, 80, 10],
+    state: [0, 1, 2, 0],
+    t: [-1, 1, 0, -1],
+    area: [10, 10, 10, 10],
+    r: [0, 0, 5, 0],
+    lago: (i: number) => i === 3,
+    achar: (x: number) => Math.min(3, Math.floor(x / 100))
+  };
+
+  it("desenha relevo e território e descreve cada reino", () => {
+    const g = geografia(celulas, largura, altura, [1, 2], 4);
+    expect(g.linhas).toBe(1);
+    expect(g.relevo).toEqual(["~.=o"]);
+    expect(g.politico).toEqual(["~AB~"]);
+    expect(g.terra).toBe(0.5);
+    expect(g.reinos).toEqual([
+      { idx: 1, letra: "A", centro: { x: 0.375, y: 0.5 }, extensao: { x1: 0.375, y1: 0.5, x2: 0.375, y2: 0.5 }, area: 0.5, costeiro: true },
+      { idx: 2, letra: "B", centro: { x: 0.625, y: 0.5 }, extensao: { x1: 0.625, y1: 0.5, x2: 0.625, y2: 0.5 }, area: 0.5, costeiro: false }
+    ]);
+  });
+
+  it("montanha sem rio vira ^ e reino sem células fica de fora", () => {
+    const g = geografia({ ...celulas, r: undefined }, largura, altura, [1, 2, 9], 4);
+    expect(g.relevo).toEqual(["~.^o"]);
+    expect(g.reinos.map(r => r.idx)).toEqual([1, 2]);
+  });
+
+  it("paraAzgaarImport inclui a geografia quando recebe as células", () => {
+    const dados = paraAzgaarImport({
+      semente: "1",
+      largura,
+      altura,
+      burgs: [],
+      states: [{ i: 0, name: "N" }, { i: 1, name: "Um" }, { i: 2, name: "Dois" }],
+      celulas
+    });
+    expect(dados.geografia?.colunas).toBe(60);
+    expect(dados.geografia?.politico.every(l => l.length === 60 && l.startsWith("~"))).toBe(true);
+    expect(dados.geografia?.reinos).toHaveLength(2);
   });
 });

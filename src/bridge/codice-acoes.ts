@@ -2,6 +2,7 @@
 import { regenerateMap } from "@/app/lifecycle";
 import { heightmapTemplates } from "@/data/heightmap-templates";
 import { precreatedHeightmaps } from "@/data/precreated-heightmaps";
+import { Pack } from "@/model/graph/pack-generator";
 import { Pins } from "@/model/options/pins";
 import { Burgs } from "@/model/political/burgs-generator";
 import { States } from "@/model/political/states-generator";
@@ -30,7 +31,17 @@ function lerDados(): AzgaarImport {
     burgs: pack.burgs,
     states: pack.states,
     escala: { porPx: options.map.units.distance.scale, unidade: options.map.units.distance.unit },
-    pessoas: pontos => getPeople(0, pontos)
+    pessoas: pontos => getPeople(0, pontos),
+    celulas: {
+      p: pack.cells.p,
+      h: pack.cells.h,
+      state: pack.cells.state,
+      t: pack.cells.t,
+      area: pack.cells.area,
+      r: pack.cells.r,
+      lago: i => pack.features[pack.cells.f[i]]?.type === "lake",
+      achar: (x, y) => Pack.findCell(x, y)
+    }
   });
 }
 
