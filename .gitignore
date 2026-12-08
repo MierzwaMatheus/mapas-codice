@@ -25,3 +25,5 @@
 
 # economy tuner: exported maps, bundle, results
 scripts/economy-tuner/.cache/
+.vercel
+.env*
