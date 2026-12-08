@@ -298,8 +298,12 @@ export function planejarRenomeacao(
   if ("porIdx" in renomeacao) {
     for (const { tipo, idx, nome } of renomeacao.porIdx) (tipo === "reino" ? reinos : cidades).set(idx, nome);
   } else {
-    reinosVivos(states).forEach((s, posicao) => reinos.set(s.i, renomeacao.reinos[posicao] ?? ""));
-    ordemDasCidades(burgs, states).forEach((i, posicao) => cidades.set(i, renomeacao.cidades[posicao] ?? ""));
+    reinosVivos(states).forEach((s, posicao) => {
+      reinos.set(s.i, renomeacao.reinos[posicao] ?? "");
+    });
+    ordemDasCidades(burgs, states).forEach((i, posicao) => {
+      cidades.set(i, renomeacao.cidades[posicao] ?? "");
+    });
   }
 
   const vivo = (e: { i: number; removed?: boolean; name?: string } | undefined, idx: number) =>
