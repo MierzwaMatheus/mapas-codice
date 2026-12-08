@@ -3,8 +3,18 @@ import { regenerateMap } from "@/app/lifecycle";
 import { heightmapTemplates } from "@/data/heightmap-templates";
 import { precreatedHeightmaps } from "@/data/precreated-heightmaps";
 import { Pins } from "@/model/options/pins";
+import { Burgs } from "@/model/political/burgs-generator";
+import { States } from "@/model/political/states-generator";
 import { getPeople } from "@/model/units";
-import { type Acoes, type AzgaarImport, type ParamsGerar, paraAzgaarImport } from "./protocolo";
+import { Layers } from "@/renderers/layers";
+import {
+  type Acoes,
+  type AzgaarImport,
+  type ParamsGerar,
+  paraAzgaarImport,
+  type Renomeacao,
+  renomear as renomearNoMapa
+} from "./protocolo";
 
 const TEMPO_LIMITE = 180_000;
 const LADO_MAXIMO_PNG = 8192;
@@ -24,7 +34,7 @@ function lerDados(): AzgaarImport {
 }
 
 /** Os parâmetros entram como pins (o mesmo que o cadeado da tela) e voltam ao que eram depois */
-async function gerar(params: ParamsGerar): Promise<{ semente: string }> {
+async function gerar(params: ParamsGerar): Promise<{ semente: string; largura: number; altura: number }> {
   if (params.modelo && !(params.modelo in heightmapTemplates) && !(params.modelo in precreatedHeightmaps)) {
     const validos = [...Object.keys(heightmapTemplates), ...Object.keys(precreatedHeightmaps)].join(", ");
     throw new Error(`modelo desconhecido: ${params.modelo}. Válidos: ${validos}`);
@@ -64,10 +74,27 @@ async function gerar(params: ParamsGerar): Promise<{ semente: string }> {
 
     // map:generated sai logo após o desenho; deixa o enquadramento e os relatórios terminarem
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-    return { semente };
+    // o tamanho que o gerador usou: repassado em "gerar" com a mesma semente e parâmetros, sai o mesmo mapa
+    const { width: largura, height: altura } = options.map.graph;
+    return { semente, largura, altura };
   } finally {
     restaurar();
   }
+}
+
+/**
+ * Pelas funções do próprio app: States.rename troca o nome e o nome completo (o nome curto antigo dentro dele, ou o
+ * nome completo montado de novo pela forma) e o texto de um rótulo personalizado; Burgs.rename troca o nome e o rótulo.
+ * A camada "labels" (rótulos de reinos, províncias, cidades...) é redesenhada a partir dos dados, como no editor
+ */
+async function renomear(renomeacao: Renomeacao): Promise<{ reinos: number; cidades: number }> {
+  const feitos = renomearNoMapa(
+    renomeacao,
+    { burgs: pack.burgs, states: pack.states },
+    { reino: (idx, nome) => States.rename(idx, nome), cidade: (idx, nome) => Burgs.rename(idx, nome) }
+  );
+  if (feitos.reinos || feitos.cidades) Layers.draw("labels");
+  return feitos;
 }
 
 /** O mapa inteiro, sem a interface: o mesmo SVG da exportação "SVG" do app, rasterizado */
@@ -97,6 +124,7 @@ async function exportar(): Promise<{ png: Blob; largura: number; altura: number;
 
 export const acoes: Acoes = {
   gerar,
+  renomear,
   exportar,
   dados: async () => ({ dados: lerDados() })
 };

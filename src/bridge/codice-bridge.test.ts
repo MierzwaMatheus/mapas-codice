@@ -5,7 +5,8 @@ import { PROTOCOLO } from "./protocolo";
 const dados = { semente: "s", reinos: [], cidades: [] };
 vi.mock("./codice-acoes", () => ({
   acoes: {
-    gerar: async (p: { semente?: string }) => ({ semente: p.semente ?? "x" }),
+    gerar: async (p: { semente?: string }) => ({ semente: p.semente ?? "x", largura: 1, altura: 1 }),
+    renomear: async () => ({ reinos: 0, cidades: 0 }),
     exportar: async () => ({ png: new Blob(["x"]), largura: 1, altura: 1, dados }),
     dados: async () => ({ dados })
   }
@@ -45,7 +46,7 @@ describe("codice-bridge dentro de um iframe", () => {
     await espera();
     expect(postMessage).toHaveBeenCalledTimes(1);
     expect(postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "g", ok: true, resultado: { semente: "abc" } }),
+      expect.objectContaining({ id: "g", ok: true, resultado: { semente: "abc", largura: 1, altura: 1 } }),
       "https://codice.mmlo.app"
     );
   });

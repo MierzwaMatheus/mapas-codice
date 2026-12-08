@@ -1,13 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   type Acoes,
+  type BurgLida,
   criarManipulador,
   lerOrigens,
   normalizar,
+  ordemDasCidades,
   origemDoPai,
   PROTOCOLO,
   paraAzgaarImport,
+  planejarRenomeacao,
   type Resposta,
+  renomear,
+  type StateLido,
   validarPedido
 } from "./protocolo";
 
@@ -144,7 +149,8 @@ describe("criarManipulador (gerador simulado)", () => {
   const montar = (acoes: Partial<Acoes> = {}) => {
     const respostas: [string, Resposta][] = [];
     const completas: Acoes = {
-      gerar: vi.fn(async p => ({ semente: p.semente ?? "aleatoria" })),
+      gerar: vi.fn(async p => ({ semente: p.semente ?? "aleatoria", largura: 1600, altura: 900 })),
+      renomear: vi.fn(async () => ({ reinos: 1, cidades: 2 })),
       exportar: vi.fn(async () => ({ png: new Blob(["x"], { type: "image/png" }), largura: 10, altura: 5, dados })),
       dados: vi.fn(async () => ({ dados })),
       ...acoes
@@ -183,10 +189,17 @@ describe("criarManipulador (gerador simulado)", () => {
     await receber(de(pedido({ id: "d", tipo: "dados" })));
     expect(acoes.gerar).toHaveBeenCalledWith({ semente: "abc", reinos: 3 });
     const [g, e, d] = respostas.map(([, r]) => r);
-    expect(g).toMatchObject({ id: "g", ok: true, resultado: { semente: "abc" } });
+    expect(g).toMatchObject({ id: "g", ok: true, resultado: { semente: "abc", largura: 1600, altura: 900 } });
     expect(e).toMatchObject({ id: "e", ok: true, resultado: { largura: 10, altura: 5, dados } });
     expect((e as { resultado: { png: Blob } }).resultado.png).toBeInstanceOf(Blob);
     expect(d).toMatchObject({ id: "d", ok: true, resultado: { dados } });
+  });
+
+  it("encaminha renomear já validado e devolve as contagens", async () => {
+    const { receber, respostas, acoes } = montar();
+    await receber(de(pedido({ id: "r", tipo: "renomear", reinos: [" Vael "], cidades: ["", "Ostra"] })));
+    expect(acoes.renomear).toHaveBeenCalledWith({ reinos: ["Vael"], cidades: ["", "Ostra"] });
+    expect(respostas[0]?.[1]).toMatchObject({ id: "r", ok: true, resultado: { reinos: 1, cidades: 2 } });
   });
 
   it("erro do gerador e pedido inválido viram ok:false", async () => {
@@ -208,7 +221,7 @@ describe("criarManipulador (gerador simulado)", () => {
           ordem.push("gerar:inicio");
           liberar = () => {
             ordem.push("gerar:fim");
-            resolve({ semente: "s" });
+            resolve({ semente: "s", largura: 1, altura: 1 });
           };
         }),
       dados: async () => {
@@ -223,5 +236,153 @@ describe("criarManipulador (gerador simulado)", () => {
     liberar();
     await Promise.all([g, d]);
     expect(ordem).toEqual(["gerar:inicio", "gerar:fim", "dados"]);
+  });
+});
+
+describe("validarPedido renomear", () => {
+  const renomeacao = (extra: Record<string, unknown>) => {
+    const v = validarPedido(pedido({ tipo: "renomear", ...extra }));
+    return v.tipo === "ok" && v.pedido.tipo === "renomear" ? v.pedido.renomeacao : v;
+  };
+
+  it("lê por ordem: nulo e vazio mantêm, espaços nas pontas saem", () => {
+    expect(renomeacao({ reinos: ["  Vael ", null, ""], cidades: [] })).toEqual({
+      reinos: ["Vael", "", ""],
+      cidades: []
+    });
+    expect(renomeacao({ cidades: ["Ostra"] })).toEqual({ reinos: [], cidades: ["Ostra"] });
+  });
+
+  it("lê por idx", () => {
+    expect(
+      renomeacao({
+        porIdx: [
+          { tipo: "reino", idx: 2, nome: "Vael" },
+          { tipo: "cidade", idx: 7, nome: " Ostra " }
+        ]
+      })
+    ).toEqual({
+      porIdx: [
+        { tipo: "reino", idx: 2, nome: "Vael" },
+        { tipo: "cidade", idx: 7, nome: "Ostra" }
+      ]
+    });
+  });
+
+  it("recusa o que não é nome", () => {
+    const erro = (extra: Record<string, unknown>) => {
+      const v = validarPedido(pedido({ tipo: "renomear", ...extra }));
+      return v.tipo === "erro" ? v.erro : null;
+    };
+    expect(erro({})).toMatch(/reinos\/cidades ou porIdx/);
+    expect(erro({ reinos: ["a"], porIdx: [] })).toMatch(/não os dois/);
+    expect(erro({ reinos: "Vael" })).toMatch(/lista/);
+    expect(erro({ reinos: [42] })).toMatch(/reinos\[0\] precisa ser texto/);
+    expect(erro({ cidades: ["ok", "duas\nlinhas"] })).toMatch(/cidades\[1\].*quebra de linha/);
+    expect(erro({ cidades: ["x".repeat(81)] })).toMatch(/80 caracteres/);
+    expect(erro({ cidades: [` ${"x".repeat(80)} `] })).toBeNull();
+    expect(erro({ reinos: Array(101).fill("a") })).toMatch(/no máximo 100/);
+    expect(erro({ cidades: Array(1001).fill("a") })).toMatch(/no máximo 1000/);
+    expect(erro({ cidades: Array(1000).fill("a") })).toBeNull();
+    expect(erro({ porIdx: {} })).toMatch(/lista/);
+    expect(erro({ porIdx: [{ tipo: "rio", idx: 1, nome: "a" }] })).toMatch(/reino.*cidade/);
+    expect(erro({ porIdx: [{ tipo: "reino", idx: 0, nome: "a" }] })).toMatch(/idx/);
+    expect(erro({ porIdx: [{ tipo: "reino", idx: 1.5, nome: "a" }] })).toMatch(/idx/);
+    expect(erro({ porIdx: [{ tipo: "cidade", idx: 1, nome: "a\rb" }] })).toMatch(/quebra de linha/);
+    const reinos = Array.from({ length: 101 }, (_, i) => ({ tipo: "reino", idx: i + 1, nome: "a" }));
+    expect(erro({ porIdx: reinos })).toMatch(/no máximo 100 reinos/);
+  });
+});
+
+describe("renomear (mapa simulado)", () => {
+  // states[0] é o neutro; o 3 foi removido
+  const states = (): (StateLido | undefined)[] => [
+    { i: 0, name: "Neutros" },
+    { i: 1, name: "Arden", fullName: "Reino de Arden" },
+    { i: 2, name: "Bel" },
+    { i: 3, name: "Morto", removed: true },
+    { i: 4, name: "Cor" }
+  ];
+  // capitais: 5 (reino 4), 2 (reino 1), 6 (reino 2); 8 era capital do removido; 9 removida
+  const burgs = (): (BurgLida | undefined)[] => [
+    undefined,
+    { i: 1, x: 0, y: 0, name: "Um", state: 1, population: 3 },
+    { i: 2, x: 0, y: 0, name: "Dois", state: 1, capital: 1, population: 1 },
+    { i: 3, x: 0, y: 0, name: "Tres", state: 2, population: 9 },
+    { i: 4, x: 0, y: 0, name: "Quatro", state: 0, population: 3 },
+    { i: 5, x: 0, y: 0, name: "Cinco", state: 4, capital: 1, population: 50 },
+    { i: 6, x: 0, y: 0, name: "Seis", state: 2, capital: 1, population: 2 },
+    { i: 7, x: 0, y: 0, name: "Sete", state: 4 },
+    { i: 8, x: 0, y: 0, name: "Oito", state: 3, capital: 1, population: 5 },
+    { i: 9, x: 0, y: 0, name: "Nove", state: 1, population: 99, removed: true }
+  ];
+
+  it("ordena capitais pela ordem dos reinos, depois por população decrescente com empate pelo idx", () => {
+    expect(ordemDasCidades(burgs(), states())).toEqual([2, 6, 5, 3, 8, 1, 4, 7]);
+  });
+
+  it("por ordem: reinos sem o 0 e o removido; vazio, lista curta e nome igual mantêm", () => {
+    const plano = planejarRenomeacao(
+      { reinos: ["Ardenia", "", "Corvo", "Sobra"], cidades: ["Capital", "Seis", "", "Grande"] },
+      { burgs: burgs(), states: states() }
+    );
+    expect(plano).toEqual({
+      reinos: [
+        { idx: 1, nome: "Ardenia" },
+        { idx: 4, nome: "Corvo" }
+      ],
+      cidades: [
+        { idx: 2, nome: "Capital" },
+        { idx: 3, nome: "Grande" }
+      ]
+    });
+  });
+
+  it("por idx: idx inexistente, removido ou o 0 são ignorados; o último nome repetido vale", () => {
+    const plano = planejarRenomeacao(
+      {
+        porIdx: [
+          { tipo: "reino", idx: 2, nome: "Belo" },
+          { tipo: "reino", idx: 3, nome: "Volta" },
+          { tipo: "reino", idx: 40, nome: "Nada" },
+          { tipo: "cidade", idx: 7, nome: "Setima" },
+          { tipo: "cidade", idx: 7, nome: "Sétima" },
+          { tipo: "cidade", idx: 9, nome: "Fantasma" },
+          { tipo: "cidade", idx: 1, nome: "" }
+        ]
+      },
+      { burgs: burgs(), states: states() }
+    );
+    expect(plano).toEqual({ reinos: [{ idx: 2, nome: "Belo" }], cidades: [{ idx: 7, nome: "Sétima" }] });
+  });
+
+  it("aplica com as funções dadas e conta quantos renomeou", () => {
+    const mapa = { burgs: burgs(), states: states() };
+    const reino = vi.fn((idx: number, nome: string) => {
+      mapa.states[idx]!.name = nome;
+    });
+    const cidade = vi.fn((idx: number, nome: string) => {
+      mapa.burgs[idx]!.name = nome;
+    });
+    const feitos = renomear(
+      {
+        porIdx: [
+          { tipo: "reino", idx: 4, nome: "Corvo" },
+          { tipo: "cidade", idx: 5, nome: "Ninho" }
+        ]
+      },
+      mapa,
+      { reino, cidade }
+    );
+    expect(feitos).toEqual({ reinos: 1, cidades: 1 });
+    expect(reino).toHaveBeenCalledWith(4, "Corvo");
+    expect(cidade).toHaveBeenCalledWith(5, "Ninho");
+    expect(mapa.states[4]!.name).toBe("Corvo");
+    expect(mapa.burgs[5]!.name).toBe("Ninho");
+    // de novo com os mesmos nomes: nada muda
+    expect(renomear({ porIdx: [{ tipo: "reino", idx: 4, nome: "Corvo" }] }, mapa, { reino, cidade })).toEqual({
+      reinos: 0,
+      cidades: 0
+    });
   });
 });

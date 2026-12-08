@@ -1,7 +1,7 @@
 // Ponte com o Códice (docs/PONTE-AZGAAR.md no repo do Códice): só lógica pura, sem tocar no app
 
 export const PROTOCOLO = "codice-mapas/1";
-export const PONTE_VERSAO = "1.0.0";
+export const PONTE_VERSAO = "1.1.0";
 export const ORIGENS_PADRAO = "https://codice.mmlo.app,http://localhost:3000,http://127.0.0.1:3000";
 
 /** Cópia de convex/domain/azgaarViews.ts do Códice. Coordenadas 0..1, y de cima para baixo */
@@ -29,9 +29,20 @@ export interface ParamsGerar {
   altura?: number;
 }
 
+/** Um nome pelo idx do gerador (state.i / burg.i) */
+export interface NomePorIdx {
+  tipo: "reino" | "cidade";
+  idx: number;
+  nome: string;
+}
+
+/** Já validado: por ordem ("" = mantém o nome do gerador) ou pelo idx */
+export type Renomeacao = { reinos: string[]; cidades: string[] } | { porIdx: NomePorIdx[] };
+
 export type Pedido =
   | { id: string; tipo: "ping" }
   | { id: string; tipo: "gerar"; params: ParamsGerar }
+  | { id: string; tipo: "renomear"; renomeacao: Renomeacao }
   | { id: string; tipo: "exportar" }
   | { id: string; tipo: "dados" };
 
@@ -45,6 +56,9 @@ export const LIMITES = {
   largura: [100, 8192],
   altura: [100, 8192]
 } as const;
+
+/** Limites do pedido renomear */
+export const LIMITES_NOMES = { reinos: 100, cidades: 1000, caracteres: 80 } as const;
 
 /** Lista de origens de VITE_CODICE_ORIGINS; o que não for origem válida é descartado */
 export function lerOrigens(valor: string | undefined): string[] {
@@ -76,6 +90,12 @@ export function validarPedido(dados: unknown): Validacao {
   if (typeof id !== "string" || !id) return { tipo: "ignorar" };
 
   if (tipo === "ping" || tipo === "exportar" || tipo === "dados") return { tipo: "ok", pedido: { id, tipo } };
+  if (tipo === "renomear") {
+    const lida = lerRenomeacao(dados);
+    return typeof lida === "string"
+      ? { tipo: "erro", id, erro: lida }
+      : { tipo: "ok", pedido: { id, tipo: "renomear", renomeacao: lida } };
+  }
   if (tipo !== "gerar") return { tipo: "erro", id, erro: `tipo desconhecido: ${String(tipo)}` };
 
   const params = dados.params ?? {};
@@ -100,6 +120,65 @@ export function validarPedido(dados: unknown): Validacao {
   }
 
   return { tipo: "ok", pedido: { id, tipo: "gerar", params: lidos } };
+}
+
+/** Nome aceito: texto até 80 caracteres, sem quebra de linha. Devolve o nome sem espaços nas pontas ou a mensagem de erro */
+function lerNome(valor: unknown, onde: string): string | { erro: string } {
+  if (valor === undefined || valor === null) return "";
+  if (typeof valor !== "string") return { erro: `${onde} precisa ser texto` };
+  if (/[\r\n\u2028\u2029]/.test(valor)) return { erro: `${onde} não pode ter quebra de linha` };
+  const nome = valor.trim();
+  if (nome.length > LIMITES_NOMES.caracteres)
+    return { erro: `${onde} passa de ${LIMITES_NOMES.caracteres} caracteres` };
+  return nome;
+}
+
+function lerLista(valor: unknown, chave: "reinos" | "cidades"): string[] | { erro: string } {
+  if (valor === undefined || valor === null) return [];
+  if (!Array.isArray(valor)) return { erro: `${chave} precisa ser uma lista de nomes` };
+  const maximo = LIMITES_NOMES[chave];
+  if (valor.length > maximo) return { erro: `${chave}: no máximo ${maximo} nomes` };
+  const nomes: string[] = [];
+  for (const [posicao, item] of valor.entries()) {
+    const nome = lerNome(item, `${chave}[${posicao}]`);
+    if (typeof nome !== "string") return nome;
+    nomes.push(nome);
+  }
+  return nomes;
+}
+
+/** Os campos de renomear; string = mensagem de erro */
+export function lerRenomeacao(dados: Record<string, unknown>): Renomeacao | string {
+  const { reinos, cidades, porIdx } = dados;
+  const porOrdem = reinos !== undefined || cidades !== undefined;
+
+  if (porIdx !== undefined) {
+    if (porOrdem) return "use porIdx ou reinos/cidades, não os dois";
+    if (!Array.isArray(porIdx)) return "porIdx precisa ser uma lista";
+    const contagem = { reino: 0, cidade: 0 };
+    const lidos: NomePorIdx[] = [];
+    for (const [posicao, item] of porIdx.entries()) {
+      const onde = `porIdx[${posicao}]`;
+      if (!objeto(item)) return `${onde} precisa ser um objeto`;
+      if (item.tipo !== "reino" && item.tipo !== "cidade") return `${onde}.tipo precisa ser "reino" ou "cidade"`;
+      if (typeof item.idx !== "number" || !Number.isInteger(item.idx) || item.idx < 1)
+        return `${onde}.idx precisa ser um inteiro maior que 0`;
+      const nome = lerNome(item.nome, `${onde}.nome`);
+      if (typeof nome !== "string") return nome.erro;
+      contagem[item.tipo]++;
+      if (contagem.reino > LIMITES_NOMES.reinos) return `porIdx: no máximo ${LIMITES_NOMES.reinos} reinos`;
+      if (contagem.cidade > LIMITES_NOMES.cidades) return `porIdx: no máximo ${LIMITES_NOMES.cidades} cidades`;
+      lidos.push({ tipo: item.tipo, idx: item.idx, nome });
+    }
+    return { porIdx: lidos };
+  }
+
+  if (!porOrdem) return "renomear precisa de reinos/cidades ou porIdx";
+  const listaReinos = lerLista(reinos, "reinos");
+  if (!Array.isArray(listaReinos)) return listaReinos.erro;
+  const listaCidades = lerLista(cidades, "cidades");
+  if (!Array.isArray(listaCidades)) return listaCidades.erro;
+  return { reinos: listaReinos, cidades: listaCidades };
 }
 
 export const respostaOk = (id: string, resultado: unknown): Resposta => ({
@@ -188,9 +267,67 @@ export function paraAzgaarImport({ semente, largura, altura, burgs, states, pess
   return { semente, reinos, cidades };
 }
 
+/** Ordem das cidades no renomear por ordem: as capitais na ordem dos reinos delas, depois as demais por população decrescente (empate: idx) */
+export function ordemDasCidades(burgs: (BurgLida | undefined)[], states: (StateLido | undefined)[]): number[] {
+  const posicaoDoReino = new Map(reinosVivos(states).map((s, posicao) => [s.i, posicao]));
+  const vivas = burgs.filter((b): b is BurgLida => !!b && b.i > 0 && !b.removed);
+  const ehCapital = (b: BurgLida) => !!b.capital && posicaoDoReino.has(b.state ?? 0);
+
+  const capitais = vivas
+    .filter(ehCapital)
+    .sort((a, b) => posicaoDoReino.get(a.state!)! - posicaoDoReino.get(b.state!)! || a.i - b.i);
+  const demais = vivas
+    .filter(b => !ehCapital(b))
+    .sort((a, b) => (b.population ?? 0) - (a.population ?? 0) || a.i - b.i);
+  return [...capitais, ...demais].map(b => b.i);
+}
+
+/** Reinos que contam: sem o 0 (neutros) e sem os removidos, na ordem do idx */
+function reinosVivos(states: (StateLido | undefined)[]): StateLido[] {
+  return states.filter((s): s is StateLido => !!s && s.i > 0 && !s.removed).sort((a, b) => a.i - b.i);
+}
+
+/** Quem de fato troca de nome: idx que existe, nome não vazio e diferente do atual. O último nome de um idx repetido vale */
+export function planejarRenomeacao(
+  renomeacao: Renomeacao,
+  { burgs, states }: Pick<Mapa, "burgs" | "states">
+): { reinos: { idx: number; nome: string }[]; cidades: { idx: number; nome: string }[] } {
+  const reinos = new Map<number, string>();
+  const cidades = new Map<number, string>();
+
+  if ("porIdx" in renomeacao) {
+    for (const { tipo, idx, nome } of renomeacao.porIdx) (tipo === "reino" ? reinos : cidades).set(idx, nome);
+  } else {
+    reinosVivos(states).forEach((s, posicao) => reinos.set(s.i, renomeacao.reinos[posicao] ?? ""));
+    ordemDasCidades(burgs, states).forEach((i, posicao) => cidades.set(i, renomeacao.cidades[posicao] ?? ""));
+  }
+
+  const vivo = (e: { i: number; removed?: boolean; name?: string } | undefined, idx: number) =>
+    !!e && e.i === idx && idx > 0 && !e.removed;
+  const filtrar = (nomes: Map<number, string>, lista: (StateLido | BurgLida | undefined)[]) =>
+    [...nomes]
+      .filter(([idx, nome]) => nome && vivo(lista[idx], idx) && lista[idx]!.name !== nome)
+      .map(([idx, nome]) => ({ idx, nome }));
+
+  return { reinos: filtrar(reinos, states), cidades: filtrar(cidades, burgs) };
+}
+
+/** Aplica o plano com as funções do app; devolve quantos renomeou */
+export function renomear(
+  renomeacao: Renomeacao,
+  mapa: Pick<Mapa, "burgs" | "states">,
+  aplicar: { reino: (idx: number, nome: string) => void; cidade: (idx: number, nome: string) => void }
+): { reinos: number; cidades: number } {
+  const plano = planejarRenomeacao(renomeacao, mapa);
+  for (const { idx, nome } of plano.reinos) aplicar.reino(idx, nome);
+  for (const { idx, nome } of plano.cidades) aplicar.cidade(idx, nome);
+  return { reinos: plano.reinos.length, cidades: plano.cidades.length };
+}
+
 /** O que o gerador faz por pedido; a implementação real fica em codice-acoes.ts */
 export interface Acoes {
-  gerar(params: ParamsGerar): Promise<{ semente: string }>;
+  gerar(params: ParamsGerar): Promise<{ semente: string; largura: number; altura: number }>;
+  renomear(renomeacao: Renomeacao): Promise<{ reinos: number; cidades: number }>;
   exportar(): Promise<{ png: Blob; largura: number; altura: number; dados: AzgaarImport }>;
   dados(): Promise<{ dados: AzgaarImport }>;
 }
@@ -226,6 +363,7 @@ export function criarManipulador({ origens, versao, acoes, responder }: OpcoesPo
       if (pedido.tipo === "ping") return { versao };
       const app = await acoes();
       if (pedido.tipo === "gerar") return app.gerar(pedido.params);
+      if (pedido.tipo === "renomear") return app.renomear(pedido.renomeacao);
       if (pedido.tipo === "exportar") return app.exportar();
       return app.dados();
     };
