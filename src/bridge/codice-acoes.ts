@@ -29,6 +29,7 @@ function lerDados(): AzgaarImport {
     altura: options.map.graph.height,
     burgs: pack.burgs,
     states: pack.states,
+    escala: { porPx: options.map.units.distance.scale, unidade: options.map.units.distance.unit },
     pessoas: pontos => getPeople(0, pontos)
   });
 }

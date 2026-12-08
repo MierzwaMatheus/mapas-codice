@@ -3,6 +3,7 @@ import {
   type Acoes,
   type BurgLida,
   criarManipulador,
+  kmDaLargura,
   lerOrigens,
   normalizar,
   ordemDasCidades,
@@ -121,7 +122,8 @@ describe("paraAzgaarImport", () => {
   it("converte reinos e cidades", () => {
     expect(paraAzgaarImport({ ...mapa, pessoas: p => p * 1000 })).toEqual({
       semente: "42",
-      reinos: [{ idx: 1, nome: "Albânia", nomeCompleto: "Reino de Albânia" }],
+      kmLargura: null,
+      reinos: [{ idx: 1, nome: "Albânia", nomeCompleto: "Reino de Albânia", vizinhos: [] }],
       cidades: [
         { idx: 1, nome: "Alba", x: 0.5, y: 0.5, reinoIdx: 1, capital: true, porto: true, populacao: 2500 },
         { idx: 2, nome: "Brisa", x: 0.1, y: 0.1, reinoIdx: null, capital: false, porto: false, populacao: null },
@@ -384,5 +386,34 @@ describe("renomear (mapa simulado)", () => {
       reinos: 0,
       cidades: 0
     });
+  });
+});
+
+describe("fronteiras e escala (1.2.0)", () => {
+  it("reinos levam os vizinhos vivos, sem si mesmo nem repetidos", () => {
+    const dados = paraAzgaarImport({
+      semente: "1",
+      largura: 1000,
+      altura: 500,
+      burgs: [],
+      states: [
+        { i: 0, name: "Neutros", neighbors: [1] },
+        { i: 1, name: "A", neighbors: [0, 2, 2, 3, 1] },
+        { i: 2, name: "B", neighbors: [1] },
+        { i: 3, name: "C", removed: true, neighbors: [1] }
+      ],
+      escala: { porPx: 2, unidade: "km" }
+    });
+    expect(dados.reinos.map(r => [r.idx, r.vizinhos])).toEqual([
+      [1, [2]],
+      [2, [1]]
+    ]);
+    expect(dados.kmLargura).toBe(2000);
+  });
+
+  it("milhas viram km; outra unidade fica sem escala", () => {
+    expect(kmDaLargura(100, { porPx: 1, unidade: "mi" })).toBe(161);
+    expect(kmDaLargura(100, { porPx: 1, unidade: "league" })).toBeNull();
+    expect(kmDaLargura(100)).toBeNull();
   });
 });

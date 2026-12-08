@@ -1,13 +1,16 @@
 // Ponte com o Códice (docs/PONTE-AZGAAR.md no repo do Códice): só lógica pura, sem tocar no app
 
 export const PROTOCOLO = "codice-mapas/1";
-export const PONTE_VERSAO = "1.1.0";
+export const PONTE_VERSAO = "1.2.0";
 export const ORIGENS_PADRAO = "https://codice.mmlo.app,http://localhost:3000,http://127.0.0.1:3000";
 
 /** Cópia de convex/domain/azgaarViews.ts do Códice. Coordenadas 0..1, y de cima para baixo */
 export interface AzgaarImport {
   semente: string | null;
-  reinos: { idx: number; nome: string; nomeCompleto: string | null }[];
+  /** largura do mapa em km (escala do gerador); null se a unidade não for km nem milhas */
+  kmLargura?: number | null;
+  /** vizinhos: idx dos reinos que fazem fronteira */
+  reinos: { idx: number; nome: string; nomeCompleto: string | null; vizinhos?: number[] }[];
   cidades: {
     idx: number;
     nome: string;
@@ -227,6 +230,7 @@ export interface StateLido {
   name: string;
   fullName?: string;
   removed?: boolean;
+  neighbors?: number[];
 }
 
 export interface Mapa {
@@ -235,16 +239,29 @@ export interface Mapa {
   altura: number;
   burgs: (BurgLida | undefined)[];
   states: (StateLido | undefined)[];
+  /** escala do gerador: unidades de distância por px e a unidade */
+  escala?: { porPx: number; unidade: string };
   /** pontos de população da burg → pessoas (getPeople do app) */
   pessoas?: (pontos: number) => number;
 }
 
 /** pack → AzgaarImport. O índice 0 de burgs e de states é o vazio/neutro; removidos ficam de fora */
-export function paraAzgaarImport({ semente, largura, altura, burgs, states, pessoas }: Mapa): AzgaarImport {
-  const reinos = states
-    .filter((s): s is StateLido => !!s && s.i > 0 && !s.removed)
-    .map(s => ({ idx: s.i, nome: s.name, nomeCompleto: s.fullName?.trim() || null }));
-  const vivos = new Set(reinos.map(r => r.idx));
+/** largura do mapa em km: km e milhas viram km; outra unidade fica sem escala */
+export function kmDaLargura(largura: number, escala?: { porPx: number; unidade: string }): number | null {
+  if (!escala || !(escala.porPx > 0) || !(largura > 0)) return null;
+  const fator = escala.unidade === "km" ? 1 : escala.unidade === "mi" ? 1.609344 : null;
+  return fator ? Math.round(escala.porPx * largura * fator) : null;
+}
+
+export function paraAzgaarImport({ semente, largura, altura, burgs, states, escala, pessoas }: Mapa): AzgaarImport {
+  const vivosLidos = states.filter((s): s is StateLido => !!s && s.i > 0 && !s.removed);
+  const vivos = new Set(vivosLidos.map(s => s.i));
+  const reinos = vivosLidos.map(s => ({
+    idx: s.i,
+    nome: s.name,
+    nomeCompleto: s.fullName?.trim() || null,
+    vizinhos: [...new Set((s.neighbors ?? []).filter(n => n !== s.i && vivos.has(n)))]
+  }));
 
   const cidades = burgs
     .filter((b): b is BurgLida => !!b && b.i > 0 && !b.removed)
@@ -264,7 +281,7 @@ export function paraAzgaarImport({ semente, largura, altura, burgs, states, pess
           : null
     }));
 
-  return { semente, reinos, cidades };
+  return { semente, kmLargura: kmDaLargura(largura, escala), reinos, cidades };
 }
 
 /** Ordem das cidades no renomear por ordem: as capitais na ordem dos reinos delas, depois as demais por população decrescente (empate: idx) */
