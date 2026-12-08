@@ -478,6 +478,13 @@ export function renomear(
   return { reinos: plano.reinos.length, cidades: plano.cidades.length };
 }
 
+/** Reinos vivos cujo nome completo ainda leva a forma de governo do gerador ("Principality of X"), que sai em inglês no mapa */
+export function reinosComForma(states: (StateLido | undefined)[]): number[] {
+  return reinosVivos(states)
+    .filter(s => s.name && s.fullName !== s.name)
+    .map(s => s.i);
+}
+
 /** O que o gerador faz por pedido; a implementação real fica em codice-acoes.ts */
 export interface Acoes {
   gerar(params: ParamsGerar): Promise<{ semente: string; largura: number; altura: number }>;

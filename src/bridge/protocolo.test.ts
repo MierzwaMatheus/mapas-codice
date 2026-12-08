@@ -13,6 +13,7 @@ import {
   paraAzgaarImport,
   planejarRenomeacao,
   type Resposta,
+  reinosComForma,
   renomear,
   type StateLido,
   validarPedido
@@ -469,5 +470,20 @@ describe("geografia (1.3.0)", () => {
     expect(dados.geografia?.colunas).toBe(60);
     expect(dados.geografia?.politico.every(l => l.length === 60 && l.startsWith("~"))).toBe(true);
     expect(dados.geografia?.reinos).toHaveLength(2);
+  });
+});
+
+describe("reinosComForma", () => {
+  it("lista só os reinos vivos cujo nome completo difere do nome curto", () => {
+    const states: (StateLido | undefined)[] = [
+      { i: 0, name: "Neutros", fullName: "Neutrals" },
+      { i: 1, name: "Transmontana", fullName: "Principality of Transmontana" },
+      { i: 2, name: "Santa Aurora", fullName: "Santa Aurora" },
+      { i: 3, name: "Morto", fullName: "Kingdom of Morto", removed: true },
+      { i: 4, name: "Nordmar" },
+      undefined,
+      { i: 6, name: "Longyuan", fullName: "Empire of Longyuan" }
+    ];
+    expect(reinosComForma(states)).toEqual([1, 4, 6]);
   });
 });

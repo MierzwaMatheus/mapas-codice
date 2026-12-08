@@ -14,6 +14,7 @@ import {
   type ParamsGerar,
   paraAzgaarImport,
   type Renomeacao,
+  reinosComForma,
   renomear as renomearNoMapa
 } from "./protocolo";
 
@@ -105,7 +106,10 @@ async function renomear(renomeacao: Renomeacao): Promise<{ reinos: number; cidad
     { burgs: pack.burgs, states: pack.states },
     { reino: (idx, nome) => States.rename(idx, nome), cidade: (idx, nome) => Burgs.rename(idx, nome) }
   );
-  if (feitos.reinos || feitos.cidades) Layers.draw("labels");
+  // o rótulo do reino é o nome do Códice, sem a forma de governo em inglês; roda mesmo com o nome curto já igual
+  const comForma = reinosComForma(pack.states);
+  for (const idx of comForma) States.setFullName(idx, pack.states[idx].name);
+  if (feitos.reinos || feitos.cidades || comForma.length) Layers.draw("labels");
   return feitos;
 }
 
